@@ -1,18 +1,11 @@
-Wii U test build 6. This is a test build: it runs in the Cemu emulator on our
-side, but it hasn't had time on a real Wii U yet. Please play it, report bugs
-(crashes, freezes, visual or sound bugs), and send screenshots of what you see.
-Once the bugs are ironed out, it becomes the next Wii U release.
+Wii U test build @TAG@. This is a test build: it runs in the Cemu emulator on
+our side, but it hasn't had time on a real Wii U yet. Please play it, report
+bugs (crashes, freezes, visual or sound bugs), and send screenshots of what you
+see. Once the bugs are ironed out, it becomes the next Wii U release.
 
-## What's new since test build 5 (November 13)
+## What's new since @PREVIOUS@
 
-- Caught up with a week of Chupathingy: the new game lobby, the button layout
-  row in the settings, the loading screen's colors on the Wii U, and a display
-  gamma setting.
-- Speed work in the game's busiest parts on consoles (objects, tags, lights).
-- BirchWood's speedups: the map read the game is waiting for goes first, and
-  fewer walks over every object when objects are deleted or decals are made.
-- If the game stops, the halt screen now says what stopped it.
-- The missing maps screen shows the SD card as `sd:/`.
+@WHATS_NEW@
 
 ## Install
 

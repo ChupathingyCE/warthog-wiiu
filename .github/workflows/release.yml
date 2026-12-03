@@ -5,8 +5,10 @@ name: Release
 # (devkitPro's devkitPPC image) and published as a GitHub release marked
 # pre-release, titled "Wii U test build", with the zip of the SD card's folder
 # (wiiu/apps/halo.wuhb and wiiu/apps/halo/halo.rpx), its SHA-256, and notes
-# from .github/release-notes.md. No game files are ever in it. A manual run
-# builds and releases nothing.
+# from .github/release-notes.md. Its "What's new" is .github/whats-new.md,
+# whose first line names the tag it is for (<!-- tag: test-20261203 -->):
+# update it before tagging. No game files are ever in it. A manual run builds
+# and releases nothing.
 on:
   push:
     tags:
@@ -68,7 +70,21 @@ jobs:
         run: |
           zip_name="chupathingy-wiiu-$TAG.zip"
           sum="$(cut -d' ' -f1 "release/$zip_name.sha256")"
+          # the test build before this one: the newest release whose tag is
+          # test-* (this tag has no release yet)
+          previous="$(gh release list --limit 50 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("test-")) | select(.tagName != env.TAG)]
+              | sort_by(.createdAt) | last | .tagName // ""')"
+          [ -n "$previous" ] || previous="the last test build"
+          # what's new: .github/whats-new.md when its first line names this
+          # tag, else a plain line, so an old list never goes out again
+          if [ "$(head -1 .github/whats-new.md 2>/dev/null)" = "<!-- tag: $TAG -->" ]; then
+            tail -n +2 .github/whats-new.md > whats-new.txt
+          else
+            echo "- Caught up with the latest fixes from the game." > whats-new.txt
+          fi
           sed -e "s|@ZIP@|$zip_name|g" -e "s|@SHA256@|$sum|g" -e "s|@COMMIT_URL@|$COMMIT_URL|g" \
-            .github/release-notes.md > notes.md
+            -e "s|@TAG@|$TAG|g" -e "s|@PREVIOUS@|$previous|g" .github/release-notes.md |
+            sed -e '/^@WHATS_NEW@$/{r whats-new.txt' -e 'd' -e '}' > notes.md
           gh release create "$TAG" "release/$zip_name" "release/$zip_name.sha256" \
             --target "$GITHUB_SHA" --prerelease --title "Wii U test build" --notes-file notes.md
