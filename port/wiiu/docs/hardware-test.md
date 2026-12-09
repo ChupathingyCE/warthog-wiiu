@@ -42,10 +42,12 @@ Send back `port.txt` and `logs/debug.txt`.
 What the log should say, in order (`port.txt`):
 
 - `net test: start`
-- `net test: byte order ok: all 27 samples as the PC's bytes, both ways`:
+- `net test: byte order: all 27 samples as the PC's bytes, both ways`:
   the game's messages turned into the PC's byte order and back, against
   the bytes a PC build gives the same samples. `FAILED` names the message
-  kinds that differ (a number each): send that line.
+  kinds that differ (a number each): send that line. Test builds leave
+  the samples out and say `net test: byte order: not checked (debug tools
+  only)`; only a build made with `--console-debug-tools` checks it.
 - `network: up (already connected), a private address (N ms)`: nn::ac
   connected (Aroma usually has the link up already; otherwise
   `network: not connected yet; connecting ...` comes first). Never an
