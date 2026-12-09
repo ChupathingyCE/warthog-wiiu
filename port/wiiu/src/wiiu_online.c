@@ -720,7 +720,9 @@ static void self_test(void)
 
 	wiiu_log("net test: start");
 	failed = network_wire_self_test(report, (long)sizeof(report));
-	wiiu_log("net test: byte order %s: %s", failed ? "FAILED" : "ok", report);
+	/* (a build without the debug tools has no samples: its report says
+	"not checked", which is no pass) */
+	wiiu_log("net test: byte order%s: %s", failed ? " FAILED" : "", report);
 	if (!wiiu_network_start())
 	{
 		wiiu_log("net test: the network did not start; no UDP, DNS or HTTP test");
