@@ -18,8 +18,8 @@ GamePad or a Pro Controller, and join the same online games as PCs and other
 consoles.
 
 **Status: public test builds.** Test builds play the menus, multiplayer
-maps and online games on real consoles. The newest one is on the 0.9.1
-game. The campaign is being tested now.
+maps and online games on real consoles. The newest one follows the PC
+game closely. The campaign is being tested now.
 
 Get the newest test build from [Releases](https://github.com/ChupathingyCE/warthog-wiiu/releases).
 
@@ -211,6 +211,7 @@ folder you point it at, onto your own SD card.
 ## Links
 
 - The game: https://github.com/ChupathingyCE/chupathingyce
+- Help for playing online and settings: https://github.com/ChupathingyCE/chupathingyce/blob/main/docs/play/README.md
 - Games online now: https://stats.chupathingy.org
 - Discord: https://discord.gg/chupathingy
 
