@@ -127,6 +127,17 @@ unsigned long halo_keyboard_actions(short controller_index)
 	return 0;
 }
 
+/* (the number keys and the in-game menus' keys: no keyboard) */
+unsigned long halo_keyboard_number_keys(void)
+{
+	return 0;
+}
+
+unsigned long halo_keyboard_game_menu_keys(void)
+{
+	return 0;
+}
+
 int halo_keyboard_prompts(void)
 {
 	return 0;
