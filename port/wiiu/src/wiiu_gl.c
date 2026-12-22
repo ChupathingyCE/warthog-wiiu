@@ -3692,19 +3692,24 @@ static const void *fan_as_list(unsigned long first, unsigned long count, const u
 	unsigned long out_bytes;
 	unsigned char *list;
 
-	if (indices)
+	/* (the list's indices are 16-bit words while every vertex fits: 16-bit
+	indices always do, so only 32-bit ones are read through to find out;
+	the models' strips, most of a frame's, are 16-bit) */
+	if (indices && index_bytes == 4)
 	{
 		unsigned long index;
 
 		highest = 0;
 		for (index = 0; index < count; index++)
 		{
-			unsigned long value = index_bytes == 4 ? ((const uint32_t *)indices)[index] : ((const uint16_t *)indices)[index];
+			unsigned long value = ((const uint32_t *)indices)[index];
 
 			if (value + 1 > highest)
 				highest = value + 1;
 		}
 	}
+	else if (indices)
+		highest = 0;
 	out_bytes = highest > 0xffff ? 4 : 2;
 	list = ring_reserve(triangles * 3 * out_bytes);
 	if (!list)
