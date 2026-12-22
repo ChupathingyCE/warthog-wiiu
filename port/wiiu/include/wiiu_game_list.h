@@ -173,7 +173,9 @@ enum
 	WIIU_GAME_LIST_NONE,
 	WIIU_GAME_LIST_FETCHING,
 	WIIU_GAME_LIST_READY,
-	WIIU_GAME_LIST_FAILED
+	WIIU_GAME_LIST_FAILED,
+	/* not fetched: network.online is off in config.toml */
+	WIIU_GAME_LIST_OFF
 };
 
 /* the list asked for again, on the fetch's thread (not while one runs);

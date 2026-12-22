@@ -72,6 +72,18 @@ path=$(printf '#include "wiiu_game_list.h"\nGAME_LIST_PATH\n' |
 	echo "$0: a 32-player build asks the list for $path" >&2
 	exit 1
 }
+# with network.online off the list's thread fetches nothing: it reads the
+# setting before the network's part of the self-test and before the list
+awk '/^static void online_main/ { inside = 1 } inside && /online_allowed\(\)/ { asked = NR }
+	inside && /wiiu_https_start\(\)/ { fetch = NR } inside && /^}/ { exit }
+	END { exit !(asked && fetch && asked < fetch) }' port/wiiu/src/wiiu_online.c || {
+	echo "$0: the list's thread does not read network.online before it fetches" >&2
+	exit 1
+}
+grep -q 'WIIU_GAME_LIST_OFF ? "Internet play is off."' port/wiiu/game/wiiu_browser_screen.c || {
+	echo "$0: ONLINE GAMES does not say that internet play is off" >&2
+	exit 1
+}
 # a list server whose key or name is refused over HTTPS ends the fetch: the
 # plain list is not asked (wiiu_online.c, game_list_parse.c)
 $CC -Wall -Wextra -Werror $SAN -Iport/wiiu/include port/wiiu/tests/list_check_test.c \

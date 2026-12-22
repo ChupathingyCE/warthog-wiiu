@@ -749,6 +749,7 @@ void browser_screen_render(
 	{
 		/* (why a fetch failed is debug.txt's: src/wiiu_online.c) */
 		char const *words =
+			state == WIIU_GAME_LIST_OFF ? "Internet play is off." :
 			state == WIIU_GAME_LIST_FAILED && wiiu_game_list_unchecked() ?
 				"Could not check the game list's server. No list was taken." :
 			state == WIIU_GAME_LIST_FAILED ? "Could not reach the game list. Check your network settings." :
