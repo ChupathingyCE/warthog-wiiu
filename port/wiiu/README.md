@@ -33,7 +33,8 @@ The game runs on a thread of its own with an 8 MB stack (`src/wiiu_main.c`); the
 
 At start-up a self-test logs `net test:` lines to `port.txt` (the byte
 order, the network, UDP, the console game list over HTTPS from
-stats.chupathingy.org, else DNS and plain HTTP from warthog.milenko.org); the
+stats.chupathingy.org, else DNS and plain HTTP from warthog.milenko.org; a
+refused key or name ends the fetch with no list); the
 list is the Multiplayer menu's ONLINE GAMES, which joins a game through
 internet play's tunnel, as on the original Xbox and the Xbox 360. The
 checklist: docs/hardware-test.md.
