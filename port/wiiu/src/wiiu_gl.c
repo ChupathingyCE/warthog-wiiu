@@ -999,7 +999,7 @@ static int watch_main(int argc, const char **argv)
 	while (!watch.stop)
 	{
 		const char *step;
-		OSTime since, now;
+		OSTime since, now, held;
 
 		OSSleepTicks(OSMillisecondsToTicks(500));
 		now = OSGetSystemTime();
@@ -1022,12 +1022,17 @@ static int watch_main(int argc, const char **argv)
 		}
 		step = watch.step;
 		since = watch.step_time;
-		if (!step || !wiiu_video_drawing() || now - since < OSSecondsToTicks(3))
+		/* (the game's thread sets the step's time as this one reads it: a
+		step begun after `now` was read is not one held since before the
+		console started, which is how it was logged, every 10 s of every
+		game) */
+		held = now - since;
+		if (!step || !wiiu_video_drawing() || held < (OSTime)OSSecondsToTicks(3))
 			continue;
 		if (step == logged && now - logged_at < OSSecondsToTicks(10))
 			continue;
 		wiiu_log("gl: watch: the game's thread in %s for %lu s (frame %lu, draw %lu of the frame)", step,
-			(unsigned long)(OSTicksToMilliseconds(now - since) / 1000), gl.frame, gl.frame_draws);
+			(unsigned long)(OSTicksToMilliseconds(held) / 1000), gl.frame, gl.frame_draws);
 		logged = step;
 		logged_at = now;
 	}
