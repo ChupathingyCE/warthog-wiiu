@@ -84,4 +84,13 @@ grep -q 'WIIU_GAME_LIST_OFF ? "Internet play is off."' port/wiiu/game/wiiu_brows
 	echo "$0: ONLINE GAMES does not say that internet play is off" >&2
 	exit 1
 }
+# a list server whose key or name is refused over HTTPS ends the fetch: the
+# plain list is not asked (wiiu_online.c, game_list_parse.c)
+$CC -Wall -Wextra -Werror $SAN -Iport/wiiu/include port/wiiu/tests/list_check_test.c \
+	port/wiiu/src/game_list_parse.c -o "$OUT/list_check_test"
+"$OUT/list_check_test"
+grep -q 'game_list_after_https(1)' port/wiiu/src/wiiu_online.c && ! grep -q 'plain HTTP for the rest' port/wiiu/src/wiiu_online.c || {
+	echo "$0: a list server refused over HTTPS must end the fetch" >&2
+	exit 1
+}
 echo "$0: ok"

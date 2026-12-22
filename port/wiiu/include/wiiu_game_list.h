@@ -82,6 +82,8 @@ enum
 	GAME_LIST_ERROR_TIMEOUT,
 	GAME_LIST_ERROR_TOO_LARGE,
 	GAME_LIST_ERROR_HTTP,
+	/* (the list's server did not pass the HTTPS check) */
+	GAME_LIST_ERROR_UNCHECKED,
 	NUMBER_OF_GAME_LIST_ERRORS
 };
 
@@ -122,6 +124,12 @@ struct game_list
 };
 
 const char *game_list_error_string(int error);
+
+/* what a fetch does once HTTPS did not give the list. refused: the server's
+key or name did not pass the check. GAME_LIST_ERROR_UNCHECKED then: the
+fetch ends there and the plain list is not asked. Else GAME_LIST_OK: the
+server was not reached over HTTPS, and the plain list may be asked */
+int game_list_after_https(int refused);
 
 /* an HTTP/1.x response, size bytes (no terminator needed): its status, and
 its body (pointing into data) as Content-Length says, else to the end */
@@ -179,5 +187,8 @@ const struct game_list *wiiu_game_list_get(int *lists);
 /* the latest request's state (WIIU_GAME_LIST_...), and its error's words */
 int wiiu_game_list_state(void);
 const char *wiiu_game_list_error(void);
+/* 1 when the last fetch ended because the list's server did not pass the
+HTTPS check */
+int wiiu_game_list_unchecked(void);
 
 #endif

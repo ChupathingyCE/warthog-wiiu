@@ -17,7 +17,8 @@ network self-test at start-up, both on a thread of the platform layer's
    ONLINE GAMES (game/wiiu_browser_screen.c). When that fails, DNS and HTTP:
    warthog.milenko.org looked up, and the same GET over plain HTTP/1.0 as
    the original Xbox and the Xbox 360 ask for it. A key or a name refused
-   is refused again: plain HTTP for the rest of the run.
+   ends the fetch: no list is taken, and the next fetch asks over HTTPS
+   again.
 
 Each step is one line in port.txt ("net test: ..."), and each list says
 which way it came. Never an address: only its kind. The sockets are
@@ -620,7 +621,8 @@ static const char *udp_echo(unsigned long *milliseconds, const char **failure)
 
 /* the list over HTTPS from the site (its key pinned: the game's
 docs/console-https.md): GAME_LIST_OK and the list, or another result and
-the plain HTTP list is asked instead */
+the plain HTTP list is asked instead, unless the server's key or name was
+refused (GAME_LIST_ERROR_UNCHECKED: the fetch ends) */
 static int fetch_https(char *buffer, int test)
 {
 	struct game_list_response response;
@@ -634,17 +636,15 @@ static int fetch_https(char *buffer, int test)
 		if (test)
 			wiiu_log("net test: HTTPS GET %s from %s FAILED: %s (%lu ms)", GAME_LIST_PATH, CONSOLE_HTTPS_SITE,
 				console_https_error_string(result), now_ms() - start);
-		else
+		/* (a key or a name refused: the server is not the list's as far as
+		this console can tell, and no list is taken from it, over plain HTTP
+		either) */
+		https_refused = result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME;
+		if (https_refused)
+			wiiu_log("game list: HTTPS refused (%s): no list this time", console_https_error_string(result));
+		else if (!test)
 			wiiu_log("game list: HTTPS: %s; asking over plain HTTP", console_https_error_string(result));
-		/* (a key or a name refused is refused again: plain HTTP for the rest
-		of this run) */
-		if (result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME)
-		{
-			https_refused = 1;
-			wiiu_log("game list: HTTPS refused (%s): plain HTTP for the rest of this run",
-				console_https_error_string(result));
-		}
-		return GAME_LIST_ERROR_CONNECT;
+		return https_refused ? game_list_after_https(1) : GAME_LIST_ERROR_CONNECT;
 	}
 	result = game_list_parse_response(buffer, received, &response);
 	if (result == GAME_LIST_OK && response.status != 200)
@@ -679,12 +679,15 @@ static int fetch_once(char *buffer, int test, int attempt)
 	list_secure = 0;
 	/* (HTTPS first, on each fetch's first try; a list that came over it
 	ends the fetch, anything else falls back) */
-	if (attempt == 1 && !https_refused && console_https_available())
+	if (attempt == 1 && console_https_available())
 	{
+		https_refused = 0;
 		result = fetch_https(buffer, test);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			return result;
 	}
+	if (https_refused)
+		return game_list_after_https(1);
 	start = now_ms();
 	address = (unsigned long)posix_resolve_ipv4(GAME_LIST_HOST);
 	if (test)
@@ -799,7 +802,7 @@ static void online_main(void)
 	for (attempt = 1; attempt <= ATTEMPTS && !thread_stop_requested(); attempt++)
 	{
 		result = fetch_once(response_buffer, test && attempt == 1, attempt);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			break;
 		wiiu_log("game list: try %d of %d: %s", attempt, ATTEMPTS, game_list_error_string(result));
 		if (attempt < ATTEMPTS && thread_stop_sleep(RETRY_WAIT))
@@ -947,4 +950,9 @@ int wiiu_game_list_state(void)
 const char *wiiu_game_list_error(void)
 {
 	return game_list_error_string(shown_error);
+}
+
+int wiiu_game_list_unchecked(void)
+{
+	return shown_error == GAME_LIST_ERROR_UNCHECKED;
 }
