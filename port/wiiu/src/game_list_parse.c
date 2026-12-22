@@ -431,6 +431,7 @@ static int parse_game(const char *line, unsigned long length, struct game_list_g
 	game->players = (short)players;
 	game->maximum_players = (short)maximum_players;
 	game->version = (unsigned short)version;
+	game->delta = count >= 13 && sizes[12] == 5 && !memcmp(fields[12], "delta", 5);
 	return 1;
 }
 
