@@ -24,6 +24,11 @@ which way it came. Never an address: only its kind. The sockets are
 wiiu_net.c's (posix.h), so the list and the self-test go through what the
 game's own networking uses.
 
+With network.online off in config.toml the list and the signed table are
+never fetched: the thread waits for the game to read its settings, runs the
+self-test's steps that stay on this console (no STUN, DNS or HTTP), and
+goes no further.
+
 After the list, the same thread fetches the signed legacy table when it
 is due (wiiu_https_table_refresh), so its stack has room for HTTPS and the
 table's document.
@@ -65,6 +70,13 @@ document; from the system's heap, given back when the thread ends */
 #define WSAEWOULDBLOCK 10035
 #define WSAEINPROGRESS 10036
 
+/* (the game's port_config.c) */
+int config_loaded_yet(void);
+int config_boolean(const char *name);
+/* how long the first fetch waits for the game to read config.toml, then
+reads it itself */
+#define SETTINGS_WAIT 60000
+
 /* (the game's: port/linux/game/network_distributed.c, a big-endian build's) */
 long network_wire_self_test(char *report, long report_size);
 
@@ -73,7 +85,9 @@ enum
 	_list_idle,
 	_list_fetching,
 	_list_done,
-	_list_failed
+	_list_failed,
+	/* not fetched: network.online is off */
+	_list_off
 };
 
 /* the fetch's thread writes fetched, then the state (a release store, so
@@ -711,7 +725,7 @@ static int fetch_once(char *buffer, int test, int attempt)
 	return result;
 }
 
-static void self_test(void)
+static void self_test(int online)
 {
 	unsigned long milliseconds = 0;
 	const char *failure, *way;
@@ -739,17 +753,41 @@ static void self_test(void)
 	else
 		wiiu_log("net test: UDP to the loopback FAILED: %s", failure);
 	receive_length_test();
-	stun_tests();
+	/* (the internet's part, only with network.online on) */
+	if (online)
+		stun_tests();
+}
+
+/* network.online, once the game has read its settings (the thread starts
+before it does) */
+static int online_allowed(void)
+{
+	unsigned long start = now_ms();
+
+	while (!config_loaded_yet() && now_ms() - start < SETTINGS_WAIT)
+	{
+		if (thread_stop_sleep(100))
+			return 0;
+	}
+	return config_boolean("network.online");
 }
 
 static void online_main(void)
 {
 	int attempt, result = GAME_LIST_ERROR_CONNECT, test = !self_tested;
+	int online = online_allowed();
 
 	if (test)
 	{
 		self_tested = 1;
-		self_test();
+		self_test(online);
+	}
+	if (!online)
+	{
+		if (test)
+			wiiu_log("net test: done (network.online is off: no STUN, DNS or HTTP test)");
+		set_state(_list_off);
+		return;
 	}
 	if (!wiiu_network_start())
 	{
@@ -865,9 +903,19 @@ static void take(void)
 {
 	int state = get_state();
 
-	if (list_taken || (state != _list_done && state != _list_failed))
+	if (list_taken || (state != _list_done && state != _list_failed && state != _list_off))
 		return;
 	list_taken = 1;
+	if (state == _list_off)
+	{
+		static int off_logged;
+
+		if (!off_logged)
+			wiiu_log("game list: not fetched (network.online is off)");
+		off_logged = 1;
+		shown_state = WIIU_GAME_LIST_OFF;
+		return;
+	}
 	if (state == _list_failed)
 	{
 		shown_error = list_error;
