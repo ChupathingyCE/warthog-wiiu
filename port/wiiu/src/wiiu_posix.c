@@ -128,6 +128,7 @@ read under one lock (the SD card's files have no positional calls) */
 static OSMutex positional_mutex;
 static int positional_ready;
 static off_t lseek_padded(int descriptor, off_t offset, int whence);
+static int pread_in_place(int descriptor, void *buffer, size_t count, off_t offset, ssize_t *result);
 
 /* (made the first time, by whichever thread comes first: another waits for
 it to be made) */
@@ -156,6 +157,11 @@ ssize_t pread(int descriptor, void *buffer, size_t count, off_t offset)
 	wiiu_main_crumb("a file read");
 	wiiu_proc_poll();
 	positional_lock();
+	if (pread_in_place(descriptor, buffer, count, offset, &result))
+	{
+		OSUnlockMutex(&positional_mutex);
+		return result;
+	}
 	previous = lseek(descriptor, 0, SEEK_CUR);
 	if (previous != (off_t)-1 && lseek_padded(descriptor, offset, SEEK_SET) != (off_t)-1)
 	{
@@ -730,6 +736,40 @@ static off_t lseek_padded(int descriptor, off_t offset, int whence)
 		}
 	}
 	return device_seek(handle, target, SEEK_SET);
+}
+
+/* A read at an offset inside the file, with the device's own seeks: the
+position it has (the device keeps it, no call to the system), one seek to
+the offset, the read, one seek back, and neither when the position is
+already there. lseek and lseek_padded ask the system for the file's length
+at each step, to pad a seek past the end, which a read never needs: a
+positioned read through them was about ten calls to the system, and the
+maps' tags, sounds and textures are all read this way. 0 when the read is
+not this plain (a seek waiting to be made, or an offset the device will not
+take, as one past the end): pread then goes the long way, as before. */
+static int pread_in_place(int descriptor, void *buffer, size_t count, off_t offset, ssize_t *result)
+{
+	__handle *handle = __get_handle(descriptor);
+	off_t previous, after;
+
+	if (!handle || !devoptab_list[handle->device]->seek_r || offset < 0 ||
+		descriptor < 0 || descriptor >= SEEK_PENDING_FILES || seek_pending[descriptor])
+	{
+		return 0;
+	}
+	previous = device_seek(handle, 0, SEEK_CUR);
+	if (previous == (off_t)-1)
+		return 0;
+	if (previous != offset && device_seek(handle, offset, SEEK_SET) != offset)
+	{
+		device_seek(handle, previous, SEEK_SET);
+		return 0;
+	}
+	*result = read(descriptor, buffer, count);
+	after = device_seek(handle, 0, SEEK_CUR);
+	if (after != previous)
+		device_seek(handle, previous, SEEK_SET);
+	return 1;
 }
 
 /* (a seek far past the end is remembered, not made, for the file's
