@@ -51,16 +51,20 @@ life: below, "the log of the sockets".
 #include <sys/select.h>
 #include <sys/socket.h>
 
+#include <coreinit/mcp.h>
 #include <coreinit/mutex.h>
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
+#include <coreinit/title.h>
 #include <nn/ac.h>
 #include <nsysnet/_socket.h>
+#include <nsysnet/netconfig.h>
 
 #include "posix.h"
 #include "monocypher.h"
 
 #include "wiiu_port.h"
+#include "wiiu_random.h"
 #include "ifaddrs.h"
 #include "net/if.h"
 
@@ -1179,91 +1183,163 @@ void freeifaddrs(struct ifaddrs *addresses)
 /* ---------- random numbers
 
 Cafe OS gives an application no random number source of its own. These
-come from the timing jitter of the console's clock across thread switches
-and the time, hashed with BLAKE2b together with a seed kept on the SD card
-(rewritten each start), and a running state mixed into every request. */
+come from a pool (wiiu_random.c) filled from sources that do not depend on
+each other: a seed kept on the SD card (rewritten each start), values of
+this console alone (its serial number and network adapters' addresses), the
+clock, the timing jitter of the console's clock across thread switches, and
+the controllers' samples as they come (wiiu_pad.c). A running state is
+mixed into every request. Until the pool is good (a seed a good pool saved,
+or enough controller samples: wiiu_random.h) long-lived keys are not made
+(posix_user_secret). */
 
 #define SEED_PATH "fs:/vol/external01/wiiu/apps/halo/random.seed"
 
-static unsigned char random_state[64];
+static struct wiiu_random_pool random_pool;
 static int random_ready;
+static int random_busy;
+/* the seed's file was written by a good pool this run */
+static int random_seed_saved_good;
 
-static void random_gather(crypto_blake2b_ctx *context)
+static void random_lock(void)
+{
+	while (__atomic_exchange_n(&random_busy, 1, __ATOMIC_ACQUIRE))
+		OSYieldThread();
+}
+
+static void random_unlock(void)
+{
+	__atomic_store_n(&random_busy, 0, __ATOMIC_RELEASE);
+}
+
+static void random_gather_jitter(void)
 {
 	int sample;
 
 	for (sample = 0; sample < 256; sample++)
 	{
-		OSTick before = OSGetSystemTick();
-		OSTime time;
+		struct
+		{
+			OSTick before;
+			OSTime time;
+		} jitter;
 
+		memset(&jitter, 0, sizeof(jitter));
+		jitter.before = OSGetSystemTick();
 		OSYieldThread();
-		time = OSGetSystemTime();
-		before ^= OSGetSystemTick() << 7;
-		crypto_blake2b_update(context, (const uint8_t *)&before, sizeof(before));
-		crypto_blake2b_update(context, (const uint8_t *)&time, sizeof(time));
+		jitter.time = OSGetSystemTime();
+		jitter.before ^= OSGetSystemTick() << 7;
+		wiiu_random_pool_mix(&random_pool, WIIU_RANDOM_SOURCE_JITTER, &jitter, sizeof(jitter));
 	}
+}
+
+/* this console's own values: never logged, never sent, only hashed into
+the pool */
+static void random_gather_device(void)
+{
+	MCPSysProdSettings settings;
+	NetConfMACAddr address;
+	uint64_t title = OSGetTitleID();
+	int handle = MCP_Open();
+	int interface;
+
+	if (handle >= 0)
+	{
+		memset(&settings, 0, sizeof(settings));
+		if (MCP_GetSysProdSettings(handle, &settings) == 0)
+			wiiu_random_pool_mix(&random_pool, WIIU_RANDOM_SOURCE_DEVICE, &settings, sizeof(settings));
+		MCP_Close(handle);
+		crypto_wipe(&settings, sizeof(settings));
+	}
+	/* (the adapters' addresses: asked through the network configuration,
+	left open for the program's life; one it will not give is left out) */
+	if (netconf_init() >= 0)
+	{
+		for (interface = NET_CONF_INTERFACE_TYPE_WIFI; interface <= NET_CONF_INTERFACE_TYPE_ETHERNET; interface++)
+		{
+			memset(&address, 0, sizeof(address));
+			if (netconf_get_if_macaddr((NetConfInterfaceType)interface, &address) == 0)
+				wiiu_random_pool_mix(&random_pool, WIIU_RANDOM_SOURCE_DEVICE, &address, sizeof(address));
+		}
+	}
+	wiiu_random_pool_mix(&random_pool, WIIU_RANDOM_SOURCE_DEVICE, &title, sizeof(title));
+}
+
+static void random_save_seed(void)
+{
+	unsigned char seed[WIIU_RANDOM_SEED_FILE_SIZE];
+	FILE *file;
+
+	wiiu_random_pool_save(&random_pool, seed);
+	file = fopen(SEED_PATH, "wb");
+	if (file)
+	{
+		if (fwrite(seed, 1, sizeof(seed), file) == sizeof(seed) && seed[WIIU_RANDOM_SEED_SIZE] == 1)
+			random_seed_saved_good = 1;
+		fclose(file);
+	}
+	crypto_wipe(seed, sizeof(seed));
 }
 
 static void random_initialize(void)
 {
-	crypto_blake2b_ctx context;
-	unsigned char seed[64];
+	unsigned char seed[WIIU_RANDOM_SEED_FILE_SIZE];
+	OSTime clock = OSGetTime();
 	FILE *file;
 	size_t count = 0;
 
-	crypto_blake2b_init(&context, sizeof(random_state));
+	/* (the controllers' samples may have come first: the pool is started
+	once, by whichever asks first) */
 	file = fopen(SEED_PATH, "rb");
 	if (file)
 	{
 		count = fread(seed, 1, sizeof(seed), file);
 		fclose(file);
-		crypto_blake2b_update(&context, seed, count);
+		wiiu_random_pool_seed(&random_pool, seed, (unsigned long)count);
 	}
-	random_gather(&context);
-	crypto_blake2b_final(&context, random_state);
-	/* the next start's seed, from this state (not the state itself) */
-	crypto_blake2b(seed, sizeof(seed), random_state, sizeof(random_state));
-	file = fopen(SEED_PATH, "wb");
-	if (file)
-	{
-		fwrite(seed, 1, sizeof(seed), file);
-		fclose(file);
-	}
+	random_gather_device();
+	wiiu_random_pool_mix(&random_pool, WIIU_RANDOM_SOURCE_CLOCK, &clock, sizeof(clock));
+	random_gather_jitter();
+	/* the next start's seed, from this pool (not the pool itself) */
+	random_save_seed();
+	crypto_wipe(seed, sizeof(seed));
 	random_ready = 1;
+}
+
+/* a controller's sample (wiiu_pad.c, each frame): into the pool */
+void wiiu_random_input(int channel, const void *sample, unsigned long size)
+{
+	/* (the game's thread never waits for the pool: a sample that comes while
+	another thread is in it is left out) */
+	if (__atomic_exchange_n(&random_busy, 1, __ATOMIC_ACQUIRE))
+		return;
+	wiiu_random_pool_input(&random_pool, channel, sample, size, (unsigned long long)OSGetSystemTime());
+	random_unlock();
 }
 
 void posix_random_bytes(void *buffer, posix_ulong size)
 {
-	static int busy;
-	unsigned char *cursor = buffer;
-	unsigned long long counter = 0;
-
-	while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE))
-		OSYieldThread();
+	random_lock();
 	if (!random_ready)
 		random_initialize();
-	while (size)
-	{
-		crypto_blake2b_ctx context;
-		unsigned char block[64];
-		OSTick tick = OSGetSystemTick();
-		posix_ulong take = size < 32 ? size : 32;
+	/* (once the controllers have made the pool good, the seed's file is
+	written again, so the next start begins with a good one) */
+	if (!random_seed_saved_good && wiiu_random_pool_good(&random_pool))
+		random_save_seed();
+	wiiu_random_pool_bytes(&random_pool, buffer, (unsigned long)size, (unsigned long long)OSGetSystemTime());
+	random_unlock();
+}
 
-		crypto_blake2b_init(&context, sizeof(block));
-		crypto_blake2b_update(&context, random_state, sizeof(random_state));
-		crypto_blake2b_update(&context, (const uint8_t *)&counter, sizeof(counter));
-		crypto_blake2b_update(&context, (const uint8_t *)&tick, sizeof(tick));
-		crypto_blake2b_final(&context, block);
-		/* the first half out, the second the next state's part */
-		memcpy(cursor, block, take);
-		memcpy(random_state, block + 32, 32);
-		crypto_wipe(block, sizeof(block));
-		cursor += take;
-		size -= take;
-		counter++;
-	}
-	__atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+/* 1 once long-lived keys may be made (wiiu_random.h) */
+static int random_good(void)
+{
+	int good;
+
+	random_lock();
+	if (!random_ready)
+		random_initialize();
+	good = wiiu_random_pool_good(&random_pool);
+	random_unlock();
+	return good;
 }
 
 /* (sys/random.h) */
@@ -1321,6 +1397,11 @@ int posix_user_secret(unsigned char *secret, int size)
 		if (ok)
 			return 1;
 	}
+	/* (a new key waits for a good pool: on a console's first start that is
+	once the controllers have been used for a moment; the caller asks again
+	the next time it needs the key) */
+	if (!random_good())
+		return 0;
 	file = fopen(path, "wb");
 	if (!file)
 		return 0;
