@@ -72,6 +72,13 @@ path=$(printf '#include "wiiu_game_list.h"\nGAME_LIST_PATH\n' |
 	echo "$0: a 32-player build asks the list for $path" >&2
 	exit 1
 }
+# Link Profile asks the site over HTTPS, on a thread whose stack has room
+# for the TLS session (wiiu_console_link.c)
+grep -q '^	link_https_request,$' port/wiiu/src/wiiu_console_link.c &&
+	grep -q '^#define LINK_STACK (64 \* 1024 + CONSOLE_HTTPS_STACK_SIZE)$' port/wiiu/src/wiiu_console_link.c || {
+	echo "$0: Link Profile does not ask over HTTPS, or its thread has no room for it" >&2
+	exit 1
+}
 # with network.online off the list's thread fetches nothing: it reads the
 # setting before the network's part of the self-test and before the list
 awk '/^static void online_main/ { inside = 1 } inside && /online_allowed\(\)/ { asked = NR }
