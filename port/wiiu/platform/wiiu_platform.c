@@ -14,6 +14,7 @@ port's OpenGL on GX2 (port/wiiu/src/wiiu_gl.c and wiiu_video.c).
 #include "sdl_platform.h"
 #include "port_config.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,9 +183,85 @@ int platform_take_clipboard_invite(char *text, int size)
 	return 0;
 }
 
+/* (the game's error dialog: interface/ui_widget.c) */
+void display_error_text_deferred(const wchar_t *text, short local_player_index);
+void display_error_text_when_main_menu_loaded(const wchar_t *text);
+unsigned char main_menu_is_active(void);
+
+/* the dialog's room for the port's text, in its own font: about this many
+letters a line, and this many lines above its footer */
+enum
+{
+	MESSAGE_LINE_LETTERS = 26,
+	MESSAGE_LINES = 5
+};
+
+/* the lines a paragraph takes in the dialog, broken at its spaces */
+static int message_paragraph_lines(const char *text, int length)
+{
+	int lines = 1, column = 0, index = 0;
+
+	while (index < length)
+	{
+		int word = 0;
+
+		while (index + word < length && text[index + word] != ' ')
+			word++;
+		if (column && column + 1 + word > MESSAGE_LINE_LETTERS)
+		{
+			lines++;
+			column = 0;
+		}
+		column += (column ? 1 : 0) + word;
+		index += word;
+		while (index < length && text[index] == ' ')
+			index++;
+	}
+	return lines;
+}
+
+/* a message for the player (a map the game will not load, a game that could
+not be joined), from the game's thread: the console has no message box, so
+it is the menus' own error dialog, now at the main menu, or when the main
+menu is next up. The title is the log's alone (the dialog has none). The
+dialog wraps the text; a paragraph is a line break in it, and of a message
+taller than the dialog the first paragraphs that fit are shown (the reason
+comes first, what to do about it after), the whole of it in the log */
 void platform_show_message(const char *title, const char *message)
 {
+	static wchar_t text[320];
+	int length = 0, lines = 0;
+
 	platform_log("%s: %s", title, message);
+	while (*message)
+	{
+		int size = 0, index, paragraph_lines;
+
+		while (*message == '\n' || *message == '\r')
+			message++;
+		while (message[size] && message[size] != '\n' && message[size] != '\r')
+			size++;
+		if (!size)
+			break;
+		paragraph_lines = message_paragraph_lines(message, size);
+		if (length && lines + paragraph_lines > MESSAGE_LINES)
+			break;
+		if (length + 1 + size >= (int)(sizeof(text) / sizeof(text[0])))
+			break;
+		if (length)
+			text[length++] = L'\r';
+		for (index = 0; index < size; index++)
+			text[length++] = (wchar_t)(unsigned char)message[index];
+		lines += paragraph_lines;
+		message += size;
+	}
+	text[length] = 0;
+	if (!length)
+		return;
+	if (main_menu_is_active())
+		display_error_text_deferred(text, -1);
+	else
+		display_error_text_when_main_menu_loaded(text);
 }
 
 void platform_open_url(const char *url)
