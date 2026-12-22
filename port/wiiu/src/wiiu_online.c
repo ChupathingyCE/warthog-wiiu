@@ -17,12 +17,18 @@ network self-test at start-up, both on a thread of the platform layer's
    ONLINE GAMES (game/wiiu_browser_screen.c). When that fails, DNS and HTTP:
    warthog.milenko.org looked up, and the same GET over plain HTTP/1.0 as
    the original Xbox and the Xbox 360 ask for it. A key or a name refused
-   is refused again: plain HTTP for the rest of the run.
+   ends the fetch: no list is taken, and the next fetch asks over HTTPS
+   again.
 
 Each step is one line in port.txt ("net test: ..."), and each list says
 which way it came. Never an address: only its kind. The sockets are
 wiiu_net.c's (posix.h), so the list and the self-test go through what the
 game's own networking uses.
+
+With network.online off in config.toml the list and the signed table are
+never fetched: the thread waits for the game to read its settings, runs the
+self-test's steps that stay on this console (no STUN, DNS or HTTP), and
+goes no further.
 
 After the list, the same thread fetches the signed legacy table when it
 is due (wiiu_https_table_refresh), so its stack has room for HTTPS and the
@@ -65,6 +71,13 @@ document; from the system's heap, given back when the thread ends */
 #define WSAEWOULDBLOCK 10035
 #define WSAEINPROGRESS 10036
 
+/* (the game's port_config.c) */
+int config_loaded_yet(void);
+int config_boolean(const char *name);
+/* how long the first fetch waits for the game to read config.toml, then
+reads it itself */
+#define SETTINGS_WAIT 60000
+
 /* (the game's: port/linux/game/network_distributed.c, a big-endian build's) */
 long network_wire_self_test(char *report, long report_size);
 
@@ -73,7 +86,9 @@ enum
 	_list_idle,
 	_list_fetching,
 	_list_done,
-	_list_failed
+	_list_failed,
+	/* not fetched: network.online is off */
+	_list_off
 };
 
 /* the fetch's thread writes fetched, then the state (a release store, so
@@ -606,7 +621,8 @@ static const char *udp_echo(unsigned long *milliseconds, const char **failure)
 
 /* the list over HTTPS from the site (its key pinned: the game's
 docs/console-https.md): GAME_LIST_OK and the list, or another result and
-the plain HTTP list is asked instead */
+the plain HTTP list is asked instead, unless the server's key or name was
+refused (GAME_LIST_ERROR_UNCHECKED: the fetch ends) */
 static int fetch_https(char *buffer, int test)
 {
 	struct game_list_response response;
@@ -620,17 +636,15 @@ static int fetch_https(char *buffer, int test)
 		if (test)
 			wiiu_log("net test: HTTPS GET %s from %s FAILED: %s (%lu ms)", GAME_LIST_PATH, CONSOLE_HTTPS_SITE,
 				console_https_error_string(result), now_ms() - start);
-		else
+		/* (a key or a name refused: the server is not the list's as far as
+		this console can tell, and no list is taken from it, over plain HTTP
+		either) */
+		https_refused = result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME;
+		if (https_refused)
+			wiiu_log("game list: HTTPS refused (%s): no list this time", console_https_error_string(result));
+		else if (!test)
 			wiiu_log("game list: HTTPS: %s; asking over plain HTTP", console_https_error_string(result));
-		/* (a key or a name refused is refused again: plain HTTP for the rest
-		of this run) */
-		if (result == CONSOLE_HTTPS_ERROR_KEY || result == CONSOLE_HTTPS_ERROR_NAME)
-		{
-			https_refused = 1;
-			wiiu_log("game list: HTTPS refused (%s): plain HTTP for the rest of this run",
-				console_https_error_string(result));
-		}
-		return GAME_LIST_ERROR_CONNECT;
+		return https_refused ? game_list_after_https(1) : GAME_LIST_ERROR_CONNECT;
 	}
 	result = game_list_parse_response(buffer, received, &response);
 	if (result == GAME_LIST_OK && response.status != 200)
@@ -665,12 +679,15 @@ static int fetch_once(char *buffer, int test, int attempt)
 	list_secure = 0;
 	/* (HTTPS first, on each fetch's first try; a list that came over it
 	ends the fetch, anything else falls back) */
-	if (attempt == 1 && !https_refused && console_https_available())
+	if (attempt == 1 && console_https_available())
 	{
+		https_refused = 0;
 		result = fetch_https(buffer, test);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			return result;
 	}
+	if (https_refused)
+		return game_list_after_https(1);
 	start = now_ms();
 	address = (unsigned long)posix_resolve_ipv4(GAME_LIST_HOST);
 	if (test)
@@ -711,7 +728,7 @@ static int fetch_once(char *buffer, int test, int attempt)
 	return result;
 }
 
-static void self_test(void)
+static void self_test(int online)
 {
 	unsigned long milliseconds = 0;
 	const char *failure, *way;
@@ -739,17 +756,41 @@ static void self_test(void)
 	else
 		wiiu_log("net test: UDP to the loopback FAILED: %s", failure);
 	receive_length_test();
-	stun_tests();
+	/* (the internet's part, only with network.online on) */
+	if (online)
+		stun_tests();
+}
+
+/* network.online, once the game has read its settings (the thread starts
+before it does) */
+static int online_allowed(void)
+{
+	unsigned long start = now_ms();
+
+	while (!config_loaded_yet() && now_ms() - start < SETTINGS_WAIT)
+	{
+		if (thread_stop_sleep(100))
+			return 0;
+	}
+	return config_boolean("network.online");
 }
 
 static void online_main(void)
 {
 	int attempt, result = GAME_LIST_ERROR_CONNECT, test = !self_tested;
+	int online = online_allowed();
 
 	if (test)
 	{
 		self_tested = 1;
-		self_test();
+		self_test(online);
+	}
+	if (!online)
+	{
+		if (test)
+			wiiu_log("net test: done (network.online is off: no STUN, DNS or HTTP test)");
+		set_state(_list_off);
+		return;
 	}
 	if (!wiiu_network_start())
 	{
@@ -761,7 +802,7 @@ static void online_main(void)
 	for (attempt = 1; attempt <= ATTEMPTS && !thread_stop_requested(); attempt++)
 	{
 		result = fetch_once(response_buffer, test && attempt == 1, attempt);
-		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT)
+		if (result == GAME_LIST_OK || result == GAME_LIST_ERROR_FORMAT || result == GAME_LIST_ERROR_UNCHECKED)
 			break;
 		wiiu_log("game list: try %d of %d: %s", attempt, ATTEMPTS, game_list_error_string(result));
 		if (attempt < ATTEMPTS && thread_stop_sleep(RETRY_WAIT))
@@ -865,9 +906,19 @@ static void take(void)
 {
 	int state = get_state();
 
-	if (list_taken || (state != _list_done && state != _list_failed))
+	if (list_taken || (state != _list_done && state != _list_failed && state != _list_off))
 		return;
 	list_taken = 1;
+	if (state == _list_off)
+	{
+		static int off_logged;
+
+		if (!off_logged)
+			wiiu_log("game list: not fetched (network.online is off)");
+		off_logged = 1;
+		shown_state = WIIU_GAME_LIST_OFF;
+		return;
+	}
 	if (state == _list_failed)
 	{
 		shown_error = list_error;
@@ -899,4 +950,9 @@ int wiiu_game_list_state(void)
 const char *wiiu_game_list_error(void)
 {
 	return game_list_error_string(shown_error);
+}
+
+int wiiu_game_list_unchecked(void)
+{
+	return shown_error == GAME_LIST_ERROR_UNCHECKED;
 }
