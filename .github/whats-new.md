@@ -1,9 +1,11 @@
-<!-- tag: test-20261203 -->
-- Speed work for consoles: dynamic lights and object shadows only draw where
-  they reach, the sky is drawn last behind what already covers it, and
-  particles, collision checks and lens flares do less work each frame.
-- Sound streams are decoded as they play.
-- Safer, quicker saves: profiles are written whole and kept in memory.
-- FRAME RATE in the settings offers 30 (XBOX) and AUTO.
-- The real hit "ting" on Xbox maps.
-- Caught up with a week of fixes from the PC side.
+<!-- tag: test-20261222 -->
+- Online Games lists only the games this build can join.
+- With Internet Play off, the game never fetches the game list.
+- Messages for the player show in the menus' error dialog.
+- The game list checks a server's key and name before taking its list, and
+  Link Profile asks the site over HTTPS.
+- Map files read faster: a positioned read is one seek and a read.
+- Co-op: a dead player watches their body for a few seconds before
+  spectating, and the death camera resets on a new game or checkpoint.
+- Caught up with three weeks of fixes from the PC side: menus, network
+  play and Custom Edition maps.
