@@ -283,6 +283,8 @@ void wiiu_pad_update(void)
 	memset(&gamepad, 0, sizeof(gamepad));
 	if (VPADRead(VPAD_CHAN_0, &gamepad, 1, &gamepad_error) > 0 && gamepad_error == VPAD_READ_SUCCESS)
 	{
+		/* (the sample, motion sensors and all, to the random pool) */
+		wiiu_random_input(0, &gamepad, sizeof(gamepad));
 		fill(&states[0], &gamepad_layout, gamepad.hold | extra, gamepad.leftStick.x, gamepad.leftStick.y,
 			gamepad.rightStick.x, gamepad.rightStick.y);
 	}
@@ -308,7 +310,10 @@ void wiiu_pad_update(void)
 		/* (the last extension seen stands while no new samples come) */
 		kpad_errors[channel] = error == KPAD_ERROR_NO_SAMPLES ? KPAD_ERROR_OK : error;
 		if (count > 0)
+		{
 			channel_extensions[channel] = status.extensionType;
+			wiiu_random_input(1 + channel, &status, sizeof(status));
+		}
 		else if (error == KPAD_ERROR_INVALID_CONTROLLER)
 			channel_extensions[channel] = 0xff;
 		kpad_extensions[channel] = channel_extensions[channel];

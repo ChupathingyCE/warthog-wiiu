@@ -134,6 +134,9 @@ struct wiiu_pad_state
 	short thumb_lx, thumb_ly, thumb_rx, thumb_ry;
 };
 void wiiu_pad_update(void);
+/* a controller's sample as it was read (channel 0: the GamePad, 1 to 4: the
+Wii Remotes' channels), for the random pool (wiiu_net.c, wiiu_random.h) */
+void wiiu_random_input(int channel, const void *sample, unsigned long size);
 int wiiu_pad_read(int port, struct wiiu_pad_state *state);
 void wiiu_pad_rumble(int port, int on);
 

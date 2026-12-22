@@ -11,7 +11,8 @@ OSMutex so that one request runs at a time. The game list
 HALO_CONSOLE_HTTPS) call through here, on the list's thread.
 
 Random numbers: wiiu_net.c's posix_random_bytes, its BLAKE2b pool (seeded
-from the last start's seed file and the system tick's jitter, mixed again
+from the last start's seed file, this console's own values, the clock, the
+system tick's jitter and the controllers' samples: wiiu_random.h, mixed again
 at each read). wut has no declaration of a system random source: its
 nlibnss import (NSSGetRandom) comes with no header, so its arguments would
 be a guess.

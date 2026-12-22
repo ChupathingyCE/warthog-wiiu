@@ -93,4 +93,13 @@ grep -q 'game_list_after_https(1)' port/wiiu/src/wiiu_online.c && ! grep -q 'pla
 	echo "$0: a list server refused over HTTPS must end the fetch" >&2
 	exit 1
 }
+# the random pool: every source counts, two consoles never share bytes, and
+# long-lived keys wait for a good pool (src/wiiu_random.c)
+$CC -Wall -Wextra -Werror $SAN -I$G/port/third_party/monocypher port/wiiu/tests/random_pool_test.c \
+	port/wiiu/src/wiiu_random.c $G/port/third_party/monocypher/monocypher.c -o "$OUT/random_pool_test"
+"$OUT/random_pool_test"
+grep -q 'if (!random_good())' port/wiiu/src/wiiu_net.c || {
+	echo "$0: posix_user_secret does not wait for a good random pool" >&2
+	exit 1
+}
 echo "$0: ok"
