@@ -79,4 +79,25 @@ grep -q '^	link_https_request,$' port/wiiu/src/wiiu_console_link.c &&
 	echo "$0: Link Profile does not ask over HTTPS, or its thread has no room for it" >&2
 	exit 1
 }
+# with network.online off the list's thread fetches nothing: it reads the
+# setting before the network's part of the self-test and before the list
+awk '/^static void online_main/ { inside = 1 } inside && /online_allowed\(\)/ { asked = NR }
+	inside && /wiiu_https_start\(\)/ { fetch = NR } inside && /^}/ { exit }
+	END { exit !(asked && fetch && asked < fetch) }' port/wiiu/src/wiiu_online.c || {
+	echo "$0: the list's thread does not read network.online before it fetches" >&2
+	exit 1
+}
+grep -q 'WIIU_GAME_LIST_OFF ? "Internet play is off."' port/wiiu/game/wiiu_browser_screen.c || {
+	echo "$0: ONLINE GAMES does not say that internet play is off" >&2
+	exit 1
+}
+# a list server whose key or name is refused over HTTPS ends the fetch: the
+# plain list is not asked (wiiu_online.c, game_list_parse.c)
+$CC -Wall -Wextra -Werror $SAN -Iport/wiiu/include port/wiiu/tests/list_check_test.c \
+	port/wiiu/src/game_list_parse.c -o "$OUT/list_check_test"
+"$OUT/list_check_test"
+grep -q 'game_list_after_https(1)' port/wiiu/src/wiiu_online.c && ! grep -q 'plain HTTP for the rest' port/wiiu/src/wiiu_online.c || {
+	echo "$0: a list server refused over HTTPS must end the fetch" >&2
+	exit 1
+}
 echo "$0: ok"
