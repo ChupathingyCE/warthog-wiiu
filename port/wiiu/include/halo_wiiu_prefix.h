@@ -208,4 +208,12 @@ game's sources call */
 #include "halo_linux_source_fixups.h"
 #endif
 
+/* the engine's calls into a game mode this console builds without: nothing
+(the game's header, in a game that has it; as halo_linux_prefix.h) */
+#if defined(__has_include)
+#if __has_include("halo2_hooks.h")
+#include "halo2_hooks.h"
+#endif
+#endif
+
 #endif /* __HALO_WIIU_PREFIX_H */

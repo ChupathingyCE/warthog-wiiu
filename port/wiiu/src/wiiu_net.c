@@ -354,6 +354,13 @@ static int succeed_call(int result, const char *call, int socket, const char *de
 	return result;
 }
 
+/* (the desktop's test games moved to other ports on one machine: a console
+has its own ports) */
+void posix_socket_set_port_base(int base)
+{
+	(void)base;
+}
+
 int posix_socket_last_error(void)
 {
 	return last_error;
