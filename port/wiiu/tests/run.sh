@@ -100,4 +100,15 @@ grep -q 'game_list_after_https(1)' port/wiiu/src/wiiu_online.c && ! grep -q 'pla
 	echo "$0: a list server refused over HTTPS must end the fetch" >&2
 	exit 1
 }
+# the list leaves out the games this build can't join: a Delta host's game
+# stays whatever number it announces, another by the range, and a closed
+# one never (game_list_parse.c's delta field, game_list_text.c's order, the
+# game's game_list_rules.h)
+$CC -Wall -Wextra -Werror $SAN -Iport/wiiu/include -I$G/port/linux/src port/wiiu/tests/list_join_test.c \
+	port/wiiu/src/game_list_parse.c port/wiiu/src/game_list_text.c -o "$OUT/list_join_test"
+"$OUT/list_join_test"
+grep -q 'config_boolean("debug.show_all_games") ? NULL : game_joinable' port/wiiu/game/wiiu_browser_screen.c || {
+	echo "$0: the list screen does not leave out the games this build can't join" >&2
+	exit 1
+}
 echo "$0: ok"

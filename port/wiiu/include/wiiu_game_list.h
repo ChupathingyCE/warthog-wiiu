@@ -112,6 +112,10 @@ struct game_list_game
 	short players;
 	short maximum_players;
 	unsigned short version;
+	/* 1 when its host speaks Delta (the line's protocol field, "delta"): the
+	host's advertisement then decides on joining, whatever version it
+	announces (the game's game_list_rules.h) */
+	unsigned char delta;
 };
 
 struct game_list
@@ -163,8 +167,11 @@ int game_list_is_coop(const struct game_list_game *game);
 /* the games in the screen's order (most players first, then by name), as
 indices into list->games in order; their count. filter is the game lists'
 (port/linux/src/browser.h's BROWSER_LIST_FILTER_*): 0 every game, 1 the
-multiplayer games, 2 the co-op games */
-int game_list_order(const struct game_list *list, unsigned char *order, int filter);
+multiplayer games, 2 the co-op games. The games joinable says no to are
+left out when it is not NULL (the games this build can't join:
+wiiu_browser_screen.c) */
+int game_list_order(const struct game_list *list, unsigned char *order, int filter,
+	int (*joinable)(const struct game_list_game *game));
 
 /* ---------- the console (src/wiiu_online.c) */
 
