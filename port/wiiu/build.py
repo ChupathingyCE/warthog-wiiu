@@ -272,7 +272,7 @@ def add_arguments(parser: Any) -> None:
 def configure_inputs(port: ConsolePort) -> List[Path]:
     """Files whose change must re-run configure.py."""
     return [port.path("src"), port.path("platform"), port.path("include"), port.path("build.py"),
-            port.game_path(LINUX_SRC), port.game_path(LINUX_GAME), port.game_path(CONSOLE_GAME), port.game_path("port", "linux", "port.json")]
+            port.game_path("port", "linux", "port.json")]
 
 
 def _missing(n: Writer, text: str) -> None:
@@ -421,18 +421,20 @@ def generate(n: Writer, sln: Any, port: ConsolePort) -> None:
     ])
     for source, flags in port.game_units(sln, config):
         add_object(source, " ".join([game_cflags, *flags]), [semantics_header])
-    for source in sorted((game / LINUX_GAME).glob("*.c")):
+    # (the game's units by their set in its module manifest, tools/modules.txt,
+    # wherever they are: the port's game units, port/linux/game's)
+    for source in port.console_units("port-game"):
         add_object(source, game_cflags, [semantics_header])
     # a big-endian console's byte swap of the maps' headers and tags
     # (port/console/game, which source/cache/cache_files.c calls with
     # HALO_BIG_ENDIAN)
-    for source in sorted((game / CONSOLE_GAME).glob("*.c")):
+    for source in port.console_units("console-game"):
         add_object(source, f"{game_cflags} -I{_quote(game / CONSOLE_INCLUDE)}", [semantics_header])
     # the port's own game units: the Multiplayer menu's ONLINE GAMES
     # (HALO_CONSOLE_ONLINE_GAMES), in the game's terms
     for source in sorted((port_dir / "game").glob("*.c")):
         add_object(source, f"{game_cflags} -I{_quote(game / CONSOLE_LINK)}", [semantics_header])
-    add_object(game / CONSOLE_LINK / "console_link_panel.c", f"{game_cflags} -I{_quote(game / CONSOLE_LINK)}",
+    add_object(port.manifest().find("console_link_panel.c"), f"{game_cflags} -I{_quote(game / CONSOLE_LINK)}",
                [semantics_header])
 
     platform_cflags = " ".join([
@@ -458,8 +460,8 @@ def generate(n: Writer, sln: Any, port: ConsolePort) -> None:
         # (the POSIX the C library leaves out: sys/mman.h, ifaddrs.h)
         f"-idirafter {_quote(port_dir / 'include' / 'posix')}",
     ])
-    # (posix_*.c talk to the C library alone: the host's ABI, without the
-    # game's headers or the SDK declarations, as on Linux)
+    # (posix_*.c, the manifest's host-abi units, talk to the C library alone:
+    # the host's ABI, without the game's headers or the SDK declarations, as on Linux)
     posix_cflags = " ".join([
         target,
         "-fsigned-char",
@@ -477,18 +479,20 @@ def generate(n: Writer, sln: Any, port: ConsolePort) -> None:
         f"-I{_quote(wut / 'include')}",
     ])
     https_defines = " ".join(["-DHALO_CONSOLE_HTTPS", *console_https_flags(game)])
-    for source in sorted((game / LINUX_SRC).glob("*.c")):
+    # (the platform layer: port/linux/src's units)
+    modules = port.manifest()
+    for source in port.console_units("platform"):
         if source.name in REPLACED_PLATFORM_SOURCES:
             continue
         # (Delta Peer's PROFILE carries console_profile_id: src/wiiu_console_link.c)
         profile_id = " -DHALO_CONSOLE_PROFILE_ID" if source.name == "delta_peer_game.c" else ""
-        if source.name.startswith("posix_"):
+        if modules.has(source, "host-abi"):
             add_object(source, posix_cflags)
         elif source.name in HTTPS_PLATFORM_SOURCES:
             add_object(source, f"{platform_cflags} {https_defines}{profile_id}")
         else:
             add_object(source, platform_cflags + profile_id)
-    add_object(game / CONSOLE_LINK / "console_link.c", f"{platform_cflags} -I{_quote(game / CONSOLE_LINK)}")
+    add_object(modules.find("console_link.c"), f"{platform_cflags} -I{_quote(game / CONSOLE_LINK)}")
     add_object(hud_assets, platform_cflags)
     # the port's units in the platform layer's terms (the Xbox SDK's
     # declarations): its window, input and the rest of sdl_platform.h
