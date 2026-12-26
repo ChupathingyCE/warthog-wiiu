@@ -104,6 +104,8 @@ enum
 	/* the screen takes no A this soon after it opens (the menu's A) */
 	OPEN_SETTLE = 600,
 	STATUS_DURATION = 5000,
+	/* the least space between the title and the line beside it */
+	HEADING_GAP = 12,
 	/* how long the tunnel and the host's advertisement may take (the
 	desktop builds' screen waits 15 seconds; the console's DNS and the
 	brokers' first answers can take longer) */
@@ -746,9 +748,16 @@ void browser_screen_render(
 		players += list->games[browser_screen.order[index]].players;
 	{
 		char delta[48];
+		short room = (short)(SCREEN_RIGHT - SCREEN_LEFT - HEADING_GAP -
+			text_width(heading_font != NONE ? heading_font : font, "ONLINE GAMES"));
 
+		/* (the line beside the title: without the profile's part when the
+		two would meet, as "DELTA: NOT LINKED" and the title did; DELTA
+		PROFILE, on Start, says it too) */
 		console_link_panel_summary(delta, sizeof(delta));
 		snprintf(line, sizeof(line), "%s   %d GAMES   %ld PLAYERS", delta, browser_screen.count, players);
+		if (text_width(font, line) > room)
+			snprintf(line, sizeof(line), "%d GAMES   %ld PLAYERS", browser_screen.count, players);
 	}
 	text(font, _justify_right, &dim_color, SCREEN_LEFT, RULE_Y - 2 - line_height(font), SCREEN_RIGHT,
 		RULE_Y - 2, line);
