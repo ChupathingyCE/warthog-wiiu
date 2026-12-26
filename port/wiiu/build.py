@@ -74,7 +74,7 @@ TARGET_FLAGS = [
     "-DHALO_CONSOLE_DELTA",
     # the menus' map list and the Xbox map packs (maps_<pack>: Halo CE+), as
     # the original Xbox, the Xbox 360 and the desktop builds have them (the
-    # game's port/linux/game/ui_map_list.c, map_packs.c)
+    # game's port/common/ui/game/ui_map_list.c, map_packs.c)
     "-DHALO_MAP_LIST",
     "-O2",
     "-g",
