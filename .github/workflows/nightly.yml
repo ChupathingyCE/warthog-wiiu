@@ -105,7 +105,9 @@ jobs:
 
       - name: Package
         env:
-          ZIP: chupathingy-wiiu-nightly.zip
+          # (not ZIP: Info-ZIP's zip reads $ZIP as options, so the name would
+          # become the archive it writes, in the package's folder)
+          NIGHTLY_ZIP: chupathingy-wiiu-nightly.zip
         run: |
           mkdir release
           folder="$(ls -d card/*/ | head -1)"
@@ -117,9 +119,9 @@ jobs:
             echo "::error::a maps folder is in the package; game files are never released"
             exit 1
           fi
-          (cd "$folder" && zip -qr "$GITHUB_WORKSPACE/release/$ZIP" wiiu)
-          (cd release && sha256sum "$ZIP" > "$ZIP.sha256")
-          cat "release/$ZIP.sha256"
+          (cd "$folder" && zip -qr "$GITHUB_WORKSPACE/release/$NIGHTLY_ZIP" wiiu)
+          (cd release && sha256sum "$NIGHTLY_ZIP" > "$NIGHTLY_ZIP.sha256")
+          cat "release/$NIGHTLY_ZIP.sha256"
 
       - name: Notes
         run: |
@@ -151,20 +153,20 @@ jobs:
             echo "Game, since the last nightly:"
             list "$GAME_REPO" "$LAST_GAME" "$GAME"
             echo
-            echo "SHA-256: $(cut -d' ' -f1 "release/$ZIP.sha256")"
+            echo "SHA-256: $(cut -d' ' -f1 "release/$NIGHTLY_ZIP.sha256")"
           } > notes.md
         env:
-          ZIP: chupathingy-wiiu-nightly.zip
+          NIGHTLY_ZIP: chupathingy-wiiu-nightly.zip
 
       # one rolling release: the old one (and its tag) goes, the new one
       # is made at this build's commit
       - name: Publish
         env:
-          ZIP: chupathingy-wiiu-nightly.zip
+          NIGHTLY_ZIP: chupathingy-wiiu-nightly.zip
         run: |
           short="${GAME:0:7}"
           if gh release view nightly > /dev/null 2>&1; then
             gh release delete nightly --cleanup-tag --yes
           fi
-          gh release create nightly "release/$ZIP" "release/$ZIP.sha256" \
+          gh release create nightly "release/$NIGHTLY_ZIP" "release/$NIGHTLY_ZIP.sha256" \
             --target "$CONSOLE" --prerelease --title "Wii U nightly (game $short)" --notes-file notes.md
