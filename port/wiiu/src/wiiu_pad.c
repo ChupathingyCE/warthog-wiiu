@@ -153,7 +153,10 @@ static int free_port(void)
 Only when pad-test.txt is in the game's folder at the start (as gl.txt's
 switches): then pad-command.txt, when it appears, is read and removed, and
 its buttons pressed on the GamePad one after another (each held 150 ms,
-then 150 ms up): A B X Y, U D L R (the d-pad), + and -. A test machine
+then 150 ms up): A B X Y, U D L R (the d-pad), + and -, T and G (the
+triggers); small letters push a stick for a step (w a s d the left one,
+i j k l the right, . for nothing), and a command that starts with 2 goes
+to a scripted second controller. A test machine
 drives the game with it while its desktop is in use. Never on a console's
 card (docs/hardware-test.md). */
 
@@ -163,8 +166,12 @@ card (docs/hardware-test.md). */
 
 static int test_input = 0;
 static OSTime test_checked, test_step_time;
-static char test_buttons[64];
+static char test_buttons[256];
 static int test_count, test_index;
+/* (a command that starts with 2 presses its buttons on a scripted second
+controller, port 2, which stays connected from then on: split screen in
+unattended runs) */
+static int test_port, test_second;
 
 static unsigned int test_button(char letter)
 {
@@ -180,9 +187,33 @@ static unsigned int test_button(char letter)
 	case 'R': return VPAD_BUTTON_RIGHT;
 	case '+': return VPAD_BUTTON_PLUS;
 	case '-': return VPAD_BUTTON_MINUS;
+	case 'T': return VPAD_BUTTON_ZR;
+	case 'G': return VPAD_BUTTON_ZL;
 	default: return 0;
 	}
 }
+
+/* (small letters push a stick for the step, with no button: w a s d the
+left one, i j k l the right; . is a step with nothing held) */
+static int test_stick(char letter, float *sticks)
+{
+	sticks[0] = sticks[1] = sticks[2] = sticks[3] = 0.0f;
+	switch (letter)
+	{
+	case 'w': sticks[1] = 1.0f; return 1;
+	case 's': sticks[1] = -1.0f; return 1;
+	case 'a': sticks[0] = -1.0f; return 1;
+	case 'd': sticks[0] = 1.0f; return 1;
+	case 'i': sticks[3] = 1.0f; return 1;
+	case 'k': sticks[3] = -1.0f; return 1;
+	case 'j': sticks[2] = -1.0f; return 1;
+	case 'l': sticks[2] = 1.0f; return 1;
+	case '.': return 1;
+	default: return 0;
+	}
+}
+
+static float test_sticks[4];
 
 /* the buttons the file holds down now (0 when the file switch is off) */
 static unsigned int test_hold(void)
@@ -209,15 +240,23 @@ static unsigned int test_hold(void)
 		test_checked = now;
 		if (file)
 		{
-			char text[64];
+			char text[256];
 			size_t size = fread(text, 1, sizeof(text) - 1, file), index;
 
 			fclose(file);
 			remove(TEST_FOLDER "pad-command.txt");
 			test_count = 0;
+			test_port = size && text[0] == '2';
+			if (test_port && !test_second)
+			{
+				test_second = 1;
+				wiiu_log("input: pad-command.txt: a scripted second controller on port 2");
+			}
 			for (index = 0; index < size; index++)
 			{
-				if (test_button(text[index]))
+				float ignored[4];
+
+				if (test_button(text[index]) || test_stick(text[index], ignored))
 					test_buttons[test_count++] = text[index];
 			}
 			test_buttons[test_count] = 0;
@@ -226,6 +265,7 @@ static unsigned int test_hold(void)
 			wiiu_log("input: pad-command.txt: %s", test_count ? test_buttons : "(no buttons)");
 		}
 	}
+	test_sticks[0] = test_sticks[1] = test_sticks[2] = test_sticks[3] = 0.0f;
 	if (test_index >= test_count)
 		return 0;
 	if (OSTicksToMilliseconds(now - test_step_time) >= TEST_STEP_MS)
@@ -235,6 +275,10 @@ static unsigned int test_hold(void)
 		if (test_index >= test_count)
 			return 0;
 	}
+	/* (a stick is held for the whole step, so a run of the same letter is
+	one long push) */
+	if (test_stick(test_buttons[test_index], test_sticks))
+		return 0;
 	return OSTicksToMilliseconds(now - test_step_time) < TEST_STEP_MS / 2 ? test_button(test_buttons[test_index]) : 0;
 }
 
@@ -275,21 +319,28 @@ void wiiu_pad_update(void)
 	uint8_t kpad_extensions[4] = { 0 };
 	VPADStatus gamepad;
 	VPADReadError gamepad_error = VPAD_READ_SUCCESS;
-	unsigned int extra;
+	unsigned int extra, extra_second;
 	int channel;
 
 	pads_initialize();
 	extra = test_hold();
+	extra_second = test_port ? extra : 0;
+	if (test_port)
+		extra = 0;
 	memset(&gamepad, 0, sizeof(gamepad));
 	if (VPADRead(VPAD_CHAN_0, &gamepad, 1, &gamepad_error) > 0 && gamepad_error == VPAD_READ_SUCCESS)
 	{
-		fill(&states[0], &gamepad_layout, gamepad.hold | extra, gamepad.leftStick.x, gamepad.leftStick.y,
-			gamepad.rightStick.x, gamepad.rightStick.y);
+		fill(&states[0], &gamepad_layout, gamepad.hold | extra,
+			gamepad.leftStick.x + (test_port ? 0.0f : test_sticks[0]),
+			gamepad.leftStick.y + (test_port ? 0.0f : test_sticks[1]),
+			gamepad.rightStick.x + (test_port ? 0.0f : test_sticks[2]),
+			gamepad.rightStick.y + (test_port ? 0.0f : test_sticks[3]));
 	}
 	else if (test_input > 0)
 	{
 		/* (Cemu with no GamePad: the file's buttons alone) */
-		fill(&states[0], &gamepad_layout, extra, 0.0f, 0.0f, 0.0f, 0.0f);
+		fill(&states[0], &gamepad_layout, extra, test_port ? 0.0f : test_sticks[0], test_port ? 0.0f : test_sticks[1],
+			test_port ? 0.0f : test_sticks[2], test_port ? 0.0f : test_sticks[3]);
 	}
 	else if (gamepad_error != VPAD_READ_NO_SAMPLES)
 	{
@@ -349,6 +400,17 @@ void wiiu_pad_update(void)
 			fill(&states[port], &classic_layout, status.classic.hold, status.classic.leftStick.x,
 				status.classic.leftStick.y, status.classic.rightStick.x, status.classic.rightStick.y);
 		}
+	}
+	if (test_second)
+	{
+		for (channel = 0; channel < 4; channel++)
+		{
+			if (channel_ports[channel] == 1)
+				break;
+		}
+		if (channel == 4)
+			fill(&states[1], &gamepad_layout, extra_second, test_port ? test_sticks[0] : 0.0f,
+				test_port ? test_sticks[1] : 0.0f, test_port ? test_sticks[2] : 0.0f, test_port ? test_sticks[3] : 0.0f);
 	}
 	pads_log_channels(gamepad_error, kpad_errors, kpad_extensions);
 }
