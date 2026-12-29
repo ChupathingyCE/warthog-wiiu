@@ -157,7 +157,7 @@ never reads the file, so every switch stays off. */
 static struct
 {
 	int loaded;
-	int log_draws, no_draws, no_cull, swap_winding, no_depth, no_blend, white_textures, log_frame, clear_red, blit_green, screen_magenta, trace, native_strips, no_mips, log_textures, log_big, dst_alpha_one, equal_as_lequal, skip_fog, packed_unsigned, math_cubes, cube_probe, native_cubes, native_shorts, no_gpu_check, unaligned_vertices, copy_vertices, linear_textures, no_aniso, only_tex, gpu_check, log_shaders, linear_targets, linear_volumes;
+	int log_draws, no_draws, no_cull, swap_winding, no_depth, no_blend, white_textures, log_frame, clear_red, blit_green, screen_magenta, trace, native_strips, no_mips, log_textures, log_big, dst_alpha_one, equal_as_lequal, skip_fog, packed_unsigned, math_cubes, cube_probe, native_cubes, native_shorts, no_gpu_check, unaligned_vertices, copy_vertices, linear_textures, no_aniso, only_tex, gpu_check, log_shaders, linear_targets, linear_volumes, log_copies;
 	unsigned int only_tex_format;
 	unsigned long log_at;
 	GLuint skip_programs[8];
@@ -247,6 +247,7 @@ static void debug_load(void)
 		if (!strcmp(word, "linear_textures")) debug.linear_textures = 1;
 		if (!strcmp(word, "linear_targets")) debug.linear_targets = 1;
 		if (!strcmp(word, "linear_volumes")) debug.linear_volumes = 1;
+		if (!strcmp(word, "log_copies")) debug.log_copies = 1;
 		if (!strcmp(word, "no_aniso")) debug.no_aniso = 1;
 		if (sscanf(word, "only_tex_format=%x", &debug.only_tex_format) == 1)
 			debug.only_tex = 1;
@@ -1395,8 +1396,10 @@ static int texture_allocate(struct texture *texture, GLenum target, GLenum inter
 	SDL's and Butter and Jelly's are, one level of RGBA8, R8 or R8G8; DXT
 	and the levels below the first are only ever tiled there. Textures made
 	empty, to be drawn into or written a part at a time, stay linear.) */
-	texture->tiled = target == GL_TEXTURE_CUBE_MAP || (target == GL_TEXTURE_3D && !debug.linear_volumes) ||
+	texture->tiled = target == GL_TEXTURE_CUBE_MAP || target == GL_TEXTURE_3D ||
 		(!debug.linear_textures && (compressed || given_texels || texture->tiled_target));
+	if (target == GL_TEXTURE_3D && debug.linear_volumes)
+		texture->tiled = 0;
 	surface->tileMode = texture->tiled ? GX2_TILE_MODE_DEFAULT : GX2_TILE_MODE_LINEAR_ALIGNED;
 	GX2CalcSurfaceSizeAndAlignment(surface);
 	/* (level 1 is mipLevelOffset[0] after the image when the levels follow
@@ -1499,6 +1502,20 @@ static unsigned char *texture_level(struct texture *texture, int level, unsigned
 }
 
 /* rows of texels or of DXT blocks copied, BGRA's swapped to RGBA */
+/* (log_copies: each GX2CopySurface, before it is asked for) */
+static void copy_log(const char *what, const GX2Surface *from, const GX2Surface *to, int level, unsigned long slice)
+{
+	if (debug.log_copies)
+	{
+		wiiu_log("gl: copy (%s): %ux%ux%u dim %u format 0x%x tile %u, %u levels, at %p -> %ux%ux%u dim %u format 0x%x "
+			"tile %u, %u levels, at %p; level %d slice %lu", what, (unsigned int)from->width, (unsigned int)from->height,
+			(unsigned int)from->depth, (unsigned int)from->dim, (unsigned int)from->format, (unsigned int)from->tileMode,
+			(unsigned int)from->mipLevels, from->image, (unsigned int)to->width, (unsigned int)to->height,
+			(unsigned int)to->depth, (unsigned int)to->dim, (unsigned int)to->format, (unsigned int)to->tileMode,
+			(unsigned int)to->mipLevels, to->image, level, slice);
+	}
+}
+
 static void texture_rows(unsigned char *destination, unsigned long pitch, const unsigned char *source,
 	unsigned long rows, unsigned long row_bytes, unsigned long width, int bgra)
 {
@@ -1565,6 +1582,7 @@ static void texture_upload_tiled(struct texture *texture, int level, unsigned lo
 		staging.image = memory;
 		texture_rows(memory, staging.pitch * element_bytes, source, rows, row_bytes, width, bgra);
 		gpu_written(memory, staging.imageSize, GX2_INVALIDATE_MODE_CPU_TEXTURE);
+		copy_log("texels", &staging, &texture->gx2.surface, level, z + slice);
 		GX2CopySurface(&staging, 0, 0, &texture->gx2.surface, (uint32_t)level, (uint32_t)(z + slice));
 		gx2_own_work_done();
 		gpu_check("a texture's copy into GX2's tiling");
@@ -1616,7 +1634,10 @@ static int texture_twin_make(struct texture *texture, struct texture *twin, int 
 	}
 	texture_flush_drawn(texture);
 	for (level = first; level <= last && level < texture->levels; level++)
+	{
+		copy_log("to a twin", &texture->gx2.surface, &twin->gx2.surface, level, 0);
 		GX2CopySurface(&texture->gx2.surface, (uint32_t)level, 0, &twin->gx2.surface, (uint32_t)level, 0);
+	}
 	gx2_own_work_done();
 	GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, twin->memory, twin->bytes);
 	gpu_done("the GPU let finish to untile a texture's levels");
@@ -1631,7 +1652,10 @@ static void texture_twin_commit(struct texture *texture, struct texture *twin, i
 
 	gpu_written(twin->memory, twin->bytes, GX2_INVALIDATE_MODE_CPU_TEXTURE);
 	for (level = first; level <= last && level < texture->levels; level++)
+	{
+		copy_log("from a twin", &twin->gx2.surface, &texture->gx2.surface, level, 0);
 		GX2CopySurface(&twin->gx2.surface, (uint32_t)level, 0, &texture->gx2.surface, (uint32_t)level, 0);
+	}
 	gx2_own_work_done();
 	GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, texture->memory, texture->bytes);
 	gpu_check("a texture's levels copied back into GX2's tiling");
