@@ -157,7 +157,7 @@ never reads the file, so every switch stays off. */
 static struct
 {
 	int loaded;
-	int log_draws, no_draws, no_cull, swap_winding, no_depth, no_blend, white_textures, log_frame, clear_red, blit_green, screen_magenta, trace, native_strips, no_mips, log_textures, log_big, dst_alpha_one, equal_as_lequal, skip_fog, packed_unsigned, math_cubes, cube_probe, native_cubes, native_shorts, no_gpu_check, unaligned_vertices, copy_vertices, linear_textures, no_aniso, only_tex, gpu_check, log_shaders, linear_targets;
+	int log_draws, no_draws, no_cull, swap_winding, no_depth, no_blend, white_textures, log_frame, clear_red, blit_green, screen_magenta, trace, native_strips, no_mips, log_textures, log_big, dst_alpha_one, equal_as_lequal, skip_fog, packed_unsigned, math_cubes, cube_probe, native_cubes, native_shorts, no_gpu_check, unaligned_vertices, copy_vertices, linear_textures, no_aniso, only_tex, gpu_check, log_shaders, linear_targets, linear_volumes;
 	unsigned int only_tex_format;
 	unsigned long log_at;
 	GLuint skip_programs[8];
@@ -186,6 +186,11 @@ static void debug_describe(void)
 	wiiu_log("gl: other switches to narrow a draw down (gl.txt, a word each): no_draws no_depth no_blend no_cull "
 		"white_textures only_tex_format=0xNN no_aniso no_mips skip_program=N; to log more: log_frame=N log_draws "
 		"log_textures log_shaders gpu_check");
+	if (debug.linear_volumes)
+	{
+		wiiu_log("gl: volume textures linear, written in place (linear_volumes): for Cemu, which stops at a "
+			"GX2CopySurface into a volume's slice");
+	}
 	if (debug.only_tex)
 		wiiu_log("gl: only textures of format 0x%x sampled (only_tex_format), the rest as nothing bound",
 			debug.only_tex_format);
@@ -241,6 +246,7 @@ static void debug_load(void)
 		if (!strcmp(word, "copy_vertices")) debug.copy_vertices = 1;
 		if (!strcmp(word, "linear_textures")) debug.linear_textures = 1;
 		if (!strcmp(word, "linear_targets")) debug.linear_targets = 1;
+		if (!strcmp(word, "linear_volumes")) debug.linear_volumes = 1;
 		if (!strcmp(word, "no_aniso")) debug.no_aniso = 1;
 		if (sscanf(word, "only_tex_format=%x", &debug.only_tex_format) == 1)
 			debug.only_tex = 1;
@@ -1389,7 +1395,7 @@ static int texture_allocate(struct texture *texture, GLenum target, GLenum inter
 	SDL's and Butter and Jelly's are, one level of RGBA8, R8 or R8G8; DXT
 	and the levels below the first are only ever tiled there. Textures made
 	empty, to be drawn into or written a part at a time, stay linear.) */
-	texture->tiled = target == GL_TEXTURE_CUBE_MAP || target == GL_TEXTURE_3D ||
+	texture->tiled = target == GL_TEXTURE_CUBE_MAP || (target == GL_TEXTURE_3D && !debug.linear_volumes) ||
 		(!debug.linear_textures && (compressed || given_texels || texture->tiled_target));
 	surface->tileMode = texture->tiled ? GX2_TILE_MODE_DEFAULT : GX2_TILE_MODE_LINEAR_ALIGNED;
 	GX2CalcSurfaceSizeAndAlignment(surface);
