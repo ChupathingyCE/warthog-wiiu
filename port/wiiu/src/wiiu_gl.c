@@ -338,7 +338,21 @@ struct buffer
 	/* memory the buffer is an alias of (console_gl_buffer_alias: the Xbox
 	window, whose vertices the GPU reads in place, little-endian) */
 	int alias;
+	/* a stream buffer of the renderer's: storage asked for with no data,
+	to be written and drawn from this frame (its blocks are the pool's) */
+	int stream;
 };
+
+/* (the stream buffers kept for the next frames: stream_pool_take, below) */
+#define STREAM_POOL_MINIMUM (256 * 1024)
+#define STREAM_POOL_BLOCKS 12
+
+static struct
+{
+	void *blocks[STREAM_POOL_BLOCKS];
+	unsigned long sizes[STREAM_POOL_BLOCKS];
+	unsigned long taken, made, failed;
+} stream_pool;
 
 struct framebuffer
 {
@@ -580,7 +594,7 @@ static void state_defaults(void)
 allocator for everything but the screens' buffers) */
 static void *gpu_allocate(unsigned long size, unsigned long alignment)
 {
-	return memalign(alignment < 4 ? 4 : alignment, size ? size : 4);
+	return wiiu_memory_gpu_allocate(size, alignment);
 }
 
 /* the CPU's writes to [data, data + size) out of its cache, for the GPU to
@@ -827,7 +841,7 @@ static void stats_start(void)
 	stats.on = config_boolean("debug.gpu_stats");
 	if (!stats.on)
 		return;
-	stats.cycles = gpu_allocate(128, 64);
+	stats.cycles = memalign(64, 128);
 	if (!stats.cycles)
 	{
 		stats.on = 0;
@@ -950,6 +964,8 @@ while the log's writer thread takes the lines, wiiu_log.c) */
 	if (stats.on)
 		stats_period_log(watch.frames, now - watch.period_start, vsync_wait, log_time - watch.period_log_wait);
 	wiiu_memory_heap_log("now");
+	wiiu_log("gl: stream buffers: %lu blocks made, given out again %lu times, %lu times with no memory",
+		stream_pool.made, stream_pool.taken, stream_pool.failed);
 	watch.period_log = log_writes;
 	watch.period_log_wait = log_time;
 	watch.textures = watch.texture_waits = 0;
@@ -1094,16 +1110,62 @@ enum
 	_retired_pixel_shader,
 	_retired_cached_vertex_shader,
 	_retired_cached_pixel_shader,
+	_retired_stream_buffer,
 };
 
 static struct
 {
 	void *items[2][RETIRED_MAXIMUM];
 	int kinds[2][RETIRED_MAXIMUM];
+	unsigned long sizes[2][RETIRED_MAXIMUM];
 	int count[2];
 } retired;
 
-static void retired_release(void *item, int kind)
+/* The renderer's stream buffers (d3d8_gl.c's vertices and indices of the
+frame, 8 MB and 2 MB: glBufferData with no data, new storage each frame)
+are kept and given out again once the GPU is done with them, in place of a
+new block from the heap each frame. The heap is the C library's, one block
+of MEM2 that only grows: a block of 8 MB let go and asked for again every
+frame, between the textures a level makes as it plays, is what a console's
+log ran out of in the first campaign level (warthog-wiiu #90: "out of
+memory for a 8388608 byte buffer" from then to the end, each one a frame
+drawn from a buffer the GPU was still reading). A few blocks serve: one in
+use, one or two the GPU still reads. */
+static void *stream_pool_take(unsigned long size)
+{
+	int index;
+
+	for (index = 0; index < STREAM_POOL_BLOCKS; index++)
+	{
+		if (stream_pool.blocks[index] && stream_pool.sizes[index] == size)
+		{
+			void *block = stream_pool.blocks[index];
+
+			stream_pool.blocks[index] = NULL;
+			stream_pool.taken++;
+			return block;
+		}
+	}
+	return NULL;
+}
+
+static void stream_pool_give(void *block, unsigned long size)
+{
+	int index;
+
+	for (index = 0; index < STREAM_POOL_BLOCKS; index++)
+	{
+		if (!stream_pool.blocks[index])
+		{
+			stream_pool.blocks[index] = block;
+			stream_pool.sizes[index] = size;
+			return;
+		}
+	}
+	wiiu_memory_gpu_free(block);
+}
+
+static void retired_release(void *item, int kind, unsigned long size)
 {
 	switch (kind)
 	{
@@ -1115,7 +1177,8 @@ static void retired_release(void *item, int kind)
 	case _retired_cached_pixel_shader: wiiu_shader_cache_free(0, item); break;
 #ifdef HALO_WIIU_CAFEGLSL
 #endif
-	default: free(item); break;
+	case _retired_stream_buffer: stream_pool_give(item, size); break;
+	default: wiiu_memory_gpu_free(item); break;
 	}
 }
 
@@ -1124,11 +1187,11 @@ static void retired_free(int half)
 	int index;
 
 	for (index = 0; index < retired.count[half]; index++)
-		retired_release(retired.items[half][index], retired.kinds[half][index]);
+		retired_release(retired.items[half][index], retired.kinds[half][index], retired.sizes[half][index]);
 	retired.count[half] = 0;
 }
 
-static void retire(void *item, int kind)
+static void retire_sized(void *item, int kind, unsigned long size)
 {
 	int half = gl.frame_half;
 
@@ -1136,7 +1199,7 @@ static void retire(void *item, int kind)
 		return;
 	if (!gl.ready)
 	{
-		retired_release(item, kind);
+		retired_release(item, kind, size);
 		return;
 	}
 	if (retired.count[half] == RETIRED_MAXIMUM)
@@ -1148,7 +1211,25 @@ static void retire(void *item, int kind)
 		retired_free(half ^ 1);
 	}
 	retired.items[half][retired.count[half]] = item;
+	retired.sizes[half][retired.count[half]] = size;
 	retired.kinds[half][retired.count[half]++] = kind;
+}
+
+static void retire(void *item, int kind)
+{
+	retire_sized(item, kind, 0);
+}
+
+/* a buffer's storage let go: a stream buffer's back to the pool once the
+GPU is done with it, any other to the heap */
+static void buffer_retire(struct buffer *buffer)
+{
+	if (buffer->alias || !buffer->data)
+		return;
+	if (buffer->stream)
+		retire_sized(buffer->data, _retired_stream_buffer, buffer->size);
+	else
+		retire(buffer->data, _retired_memory);
 }
 
 /* ---------- the ring */
@@ -2790,7 +2871,7 @@ static GX2FetchShader *fetch_shader_get(const GX2AttribStream *streams, int coun
 	if (!entry)
 		return NULL;
 	size = GX2CalcFetchShaderSizeEx((uint32_t)count, GX2_FETCH_SHADER_TESSELLATION_NONE, GX2_TESSELLATION_MODE_DISCRETE);
-	program = gpu_allocate(size, GX2_SHADER_PROGRAM_ALIGNMENT);
+	program = memalign(GX2_SHADER_PROGRAM_ALIGNMENT, size ? size : 4);
 	if (!program)
 	{
 		free(entry);
@@ -4959,8 +5040,7 @@ static void APIENTRY wiiu_glDeleteBuffers(GLsizei n, const GLuint *names)
 
 		if (!buffer)
 			continue;
-		if (!buffer->alias)
-			retire(buffer->data, _retired_memory);
+		buffer_retire(buffer);
 		free(buffer);
 		objects[names[index]].type = _object_none;
 	}
@@ -4990,21 +5070,57 @@ static void APIENTRY wiiu_glBufferData(GLenum target, GLsizeiptr size, const voi
 {
 	struct buffer *buffer = bound_buffer(target);
 	unsigned char *storage;
+	int stream = usage == GL_STREAM_DRAW && !data && (unsigned long)size >= STREAM_POOL_MINIMUM;
 
-	(void)usage;
 	if (!buffer)
 		return;
-	storage = gpu_allocate((unsigned long)size, 0x100);
+	storage = stream ? stream_pool_take((unsigned long)size) : NULL;
+	if (!storage)
+	{
+		storage = gpu_allocate((unsigned long)size, 0x100);
+		if (storage && stream)
+			stream_pool.made++;
+	}
+	if (!storage && gl.ready)
+	{
+		/* (the heap has no block this large: the GPU let finish, so that
+		everything it was still reading is let go, the pool's blocks
+		among it, and the buffer's own storage is free to be written
+		again; a frame drawn from storage the GPU still reads is the
+		garbage a console's log showed) */
+		gpu_done("the GPU let finish for a buffer's memory");
+		retired_free(0);
+		retired_free(1);
+		storage = stream ? stream_pool_take((unsigned long)size) : NULL;
+		if (!storage)
+			storage = gpu_allocate((unsigned long)size, 0x100);
+		if (!storage && !buffer->alias && buffer->data && buffer->size == (unsigned long)size)
+		{
+			if (!(stream_pool.failed++ & 0xff))
+			{
+				wiiu_log("gl: out of memory for a %lu byte buffer (%lu times): the GPU waited for and the same "
+					"storage written again", (unsigned long)size, stream_pool.failed);
+				wiiu_memory_heap_log("with no room for the buffer");
+			}
+			if (data)
+			{
+				memcpy(buffer->data, data, (size_t)size);
+				gpu_written(buffer->data, (unsigned long)size, GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER);
+			}
+			return;
+		}
+	}
 	if (!storage)
 	{
 		wiiu_log("gl: out of memory for a %lu byte buffer", (unsigned long)size);
+		wiiu_memory_heap_log("with no room for the buffer");
 		return;
 	}
-	if (!buffer->alias)
-		retire(buffer->data, _retired_memory);
+	buffer_retire(buffer);
 	buffer->data = storage;
 	buffer->size = (unsigned long)size;
 	buffer->alias = 0;
+	buffer->stream = stream;
 	if (data)
 	{
 		memcpy(buffer->data, data, (size_t)size);
@@ -5075,11 +5191,11 @@ void console_gl_buffer_alias(GLenum target, void *memory, unsigned long size)
 
 	if (!buffer)
 		return;
-	if (!buffer->alias)
-		retire(buffer->data, _retired_memory);
+	buffer_retire(buffer);
 	buffer->data = memory;
 	buffer->size = size;
 	buffer->alias = 1;
+	buffer->stream = 0;
 }
 
 /* ---------- the entry points: vertex attributes */
@@ -5572,7 +5688,7 @@ static void APIENTRY wiiu_glBeginQuery(GLenum target, GLuint name)
 	if (!query || !gl.ready || !wiiu_video_drawing())
 		return;
 	if (!query->data)
-		query->data = gpu_allocate(sizeof(wiiu_query_data), 0x40);
+		query->data = memalign(0x40, sizeof(wiiu_query_data));
 	if (!query->data)
 		return;
 	GX2QueryBegin(WIIU_QUERY_OCCLUSION, query->data);

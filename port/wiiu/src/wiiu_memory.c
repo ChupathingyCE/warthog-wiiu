@@ -46,6 +46,12 @@ static void *window;
 static unsigned long window_size;
 static unsigned long heap_free_before, heap_free_after;
 static int window_cleared;
+/* MEM2's heap and the block of it the C library's heap is (wut_sbrk.c takes
+the largest free block whole: from the first break to its size) */
+static MEMHeapHandle mem2_heap;
+static uintptr_t c_heap_start, c_heap_size;
+
+void *_sbrk_r(struct _reent *reent, ptrdiff_t increment);
 
 /* a block of size on a multiple of size from the heap, or NULL. The heap's
 own alignment is not to be relied on for one this large: the room below
@@ -102,7 +108,10 @@ void __preinit_user(MEMHeapHandle *mem1, MEMHeapHandle *foreground, MEMHeapHandl
 		platform_contiguous_size = window_size;
 	}
 	heap_free_after = MEMGetAllocatableSizeForExpHeapEx(*mem2, 4);
+	mem2_heap = *mem2;
 	__init_wut_sbrk_heap(*mem2);
+	c_heap_start = (uintptr_t)_sbrk_r(NULL, 0);
+	c_heap_size = heap_free_after;
 	__init_wut_thread();
 	__init_wut_defaultheap();
 }
@@ -120,6 +129,50 @@ void wiiu_memory_report(void)
 	}
 }
 
+/* Memory for the GPU layer's large blocks (textures, the stream buffers):
+from what MEM2 has outside the C library's heap first, then from that heap.
+The window sits on a multiple of its size, so MEM2 is left in two pieces,
+and the C library has only the larger: on a console 415 MB of 628 MB, with
+213 MB below the window that nothing used. GX2 reads any of MEM2 (SDL's and
+libwhb's GPU memory is MEM2's default heap). A few MB are left there for
+the system's own use. */
+#define MEM2_OUTSIDE_RESERVE (8ul * 1024 * 1024)
+
+static int in_c_heap(const void *address)
+{
+	return !mem2_heap || ((uintptr_t)address >= c_heap_start && (uintptr_t)address - c_heap_start < c_heap_size);
+}
+
+void *wiiu_memory_gpu_allocate(unsigned long size, unsigned long alignment)
+{
+	if (alignment < 4)
+		alignment = 4;
+	if (!size)
+		size = 4;
+	if (mem2_heap && size >= 4096 &&
+		MEMGetAllocatableSizeForExpHeapEx(mem2_heap, (int)alignment) >= size + MEM2_OUTSIDE_RESERVE)
+	{
+		void *block = MEMAllocFromExpHeapEx(mem2_heap, size, (int)alignment);
+
+		if (block && !in_c_heap(block))
+			return block;
+		if (block)
+			MEMFreeToExpHeap(mem2_heap, block);
+	}
+	return memalign(alignment, size);
+}
+
+/* (also for the C library's own blocks: free) */
+void wiiu_memory_gpu_free(void *block)
+{
+	if (!block)
+		return;
+	if (in_c_heap(block))
+		free(block);
+	else
+		MEMFreeToExpHeap(mem2_heap, block);
+}
+
 /* The C library's heap, a line: wut gives it the largest block MEM2 has
 left after the window (wut_sbrk.c takes it whole), so "taken" can only grow
 to "of". In use and free are malloc's own counts of what it has taken. */
@@ -127,9 +180,11 @@ void wiiu_memory_heap_log(const char *when)
 {
 	struct mallinfo info = mallinfo();
 
-	wiiu_log("memory: heap %s: %lu MB in use, %lu MB free inside it, %lu MB taken of %lu MB", when,
-		(unsigned long)info.uordblks >> 20, (unsigned long)info.fordblks >> 20, (unsigned long)info.arena >> 20,
-		heap_free_after >> 20);
+	wiiu_log("memory: heap %s: %lu MB in use, %lu MB free inside it, %lu MB taken of %lu MB; MEM2 outside it: %lu MB "
+		"free (the largest block %lu MB)", when, (unsigned long)info.uordblks >> 20, (unsigned long)info.fordblks >> 20,
+		(unsigned long)info.arena >> 20, heap_free_after >> 20,
+		mem2_heap ? (unsigned long)MEMGetTotalFreeSizeForExpHeap(mem2_heap) >> 20 : 0ul,
+		mem2_heap ? (unsigned long)MEMGetAllocatableSizeForExpHeapEx(mem2_heap, 4) >> 20 : 0ul);
 }
 
 static int inside_window(const void *address, size_t length)
