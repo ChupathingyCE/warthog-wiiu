@@ -134,9 +134,10 @@ from what MEM2 has outside the C library's heap first, then from that heap.
 The window sits on a multiple of its size, so MEM2 is left in two pieces,
 and the C library has only the larger: on a console 415 MB of 628 MB, with
 213 MB below the window that nothing used. GX2 reads any of MEM2 (SDL's and
-libwhb's GPU memory is MEM2's default heap). A few MB are left there for
-the system's own use. */
-#define MEM2_OUTSIDE_RESERVE (8ul * 1024 * 1024)
+libwhb's GPU memory is MEM2's default heap). 32 MB of the largest
+block there are always left for the system's own libraries, which take
+theirs from MEM2's default heap as they run. */
+#define MEM2_OUTSIDE_RESERVE (32ul * 1024 * 1024)
 
 static int in_c_heap(const void *address)
 {
