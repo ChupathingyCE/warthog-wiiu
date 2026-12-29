@@ -37,6 +37,7 @@ void wiiu_log_hold(int held);
 
 /* the window and the heap, in the log (wiiu_memory.c) */
 void wiiu_memory_report(void);
+void wiiu_memory_heap_log(const char *when);
 
 /* the game's folder on the SD card (wut's devoptab), where the package puts
 halo.rpx and maps/ */

@@ -949,6 +949,7 @@ while the log's writer thread takes the lines, wiiu_log.c) */
 		(unsigned long)OSTicksToMilliseconds(log_writes - watch.period_log));
 	if (stats.on)
 		stats_period_log(watch.frames, now - watch.period_start, vsync_wait, log_time - watch.period_log_wait);
+	wiiu_memory_heap_log("now");
 	watch.period_log = log_writes;
 	watch.period_log_wait = log_time;
 	watch.textures = watch.texture_waits = 0;

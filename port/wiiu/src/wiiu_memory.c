@@ -120,6 +120,18 @@ void wiiu_memory_report(void)
 	}
 }
 
+/* The C library's heap, a line: wut gives it the largest block MEM2 has
+left after the window (wut_sbrk.c takes it whole), so "taken" can only grow
+to "of". In use and free are malloc's own counts of what it has taken. */
+void wiiu_memory_heap_log(const char *when)
+{
+	struct mallinfo info = mallinfo();
+
+	wiiu_log("memory: heap %s: %lu MB in use, %lu MB free inside it, %lu MB taken of %lu MB", when,
+		(unsigned long)info.uordblks >> 20, (unsigned long)info.fordblks >> 20, (unsigned long)info.arena >> 20,
+		heap_free_after >> 20);
+}
+
 static int inside_window(const void *address, size_t length)
 {
 	uintptr_t start = (uintptr_t)address;
