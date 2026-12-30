@@ -21,24 +21,20 @@ This build has no game files, and we never share them. Copy the maps from
 your own copy of Halo (the NTSC maps, 01.10.12.2276) into
 `wiiu/apps/halo/maps` on the SD card.
 
-## What to try
+## What we're looking for
 
-1. Boot to the main menu. Is the HALO logo there, with all the menu text?
-   Send a screenshot.
-2. Blood Gulch for two minutes. Are the ground and the cliffs textured? How is
-   the frame rate? Send a screenshot.
-3. Settings: can you change the button layout and the controls?
-4. Campaign: The Pillar of Autumn from the start. Does it load, and how long
-   does it take?
-5. Online: Online Games, a [C] server, two minutes.
-6. HOME in and out of a game, then Close from the HOME Menu. Does it exit
-   cleanly?
+1. The Pillar of Autumn from the start, for ten minutes. Does it still glitch
+   or freeze after the first few minutes? Turn on the frame log first: in
+   `wiiu/apps/halo/config.toml`, under `[console]`, set `perf_log = true`.
+   Then send `port.txt` and `debug.txt` (below).
+2. The frame rate in the campaign and on Blood Gulch: how does it feel?
+3. Sound: any crackle or pops?
+4. Press HOME in a game, then go back to it. Does the game carry on?
 
 ## Known issues
 
-- Online matches can run slow; this is being worked on.
-- The campaign is still being tested.
 - No movies: they are skipped.
+- The menus show Xbox buttons.
 
 ## Report problems
 
